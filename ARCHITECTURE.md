@@ -17,7 +17,7 @@ server/
   issues.js          발행 현황 저장 규칙(자동값 vs 직접 수정값)
   jobs.js            대량 수집 작업(큐 + 회차별 처리)
   routes/            화면별 처리 함수
-  sources/           외부 데이터 한 곳당 한 파일(dart, krx, kind, seibro, market, rss)
+  sources/           외부 데이터 한 곳당 한 파일(dart, dartdoc(공시 원문 YTP·YTC), krx, kind, seibro, market, rss)
 tests/               파서 단위 테스트, 가짜 API 서버
 ```
 
