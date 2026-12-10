@@ -15,7 +15,8 @@
   "dependencies": {
     "@fontsource/ibm-plex-sans-kr": "^5.3.1",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "write-excel-file": "^4.1.10"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",

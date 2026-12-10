@@ -22,29 +22,24 @@ ECM팀 주간회의 자료와 딜 현황을 한곳에서 관리하는 사내 사
 3. 받은 zip을 풀고, 폴더 **안의 내용 전체**(`src`, `server`, `functions`, `package.json` …)를 끌어다 놓은 뒤 **Commit changes**.
    - `node_modules`, `dist` 폴더는 올리지 않습니다(zip에도 없습니다).
 
-### 1-2. Cloudflare Pages 프로젝트 만들기
-1. Cloudflare 대시보드 → **Workers & Pages** → **Create** → **Pages** 탭 → **Connect to Git**.
-2. 위 저장소를 고르고 아래처럼 입력 → **Save and Deploy**.
+### 1-2. Cloudflare에 올리기 (Worker 방식 — 지금 대시보드의 기본 화면)
+1. Cloudflare 대시보드 → **Workers & Pages** → **Create application** → **From Git repository** → GitHub → `BNK_ECM` 선택.
+2. **Set up your application** 화면에서:
+   - Project name: **`bnk-ecm`** (저장소의 `wrangler.jsonc` 안 `name`과 같아야 합니다. 다른 이름을 쓰려면 그 파일의 `name`도 똑같이 고칩니다)
+   - Build command: 비워 두거나 `npm run build` (비워 둬도 `wrangler.jsonc`가 빌드를 실행합니다)
+   - Deploy command가 보이면 기본값 `npx wrangler deploy` 그대로
+3. **Deploy**. 첫 배포 때 D1 데이터베이스가 **자동으로 만들어져 `DB`로 연결**됩니다. 테이블도 사이트가 처음 열릴 때 자동으로 생깁니다.
 
-| 항목 | 값 |
-| --- | --- |
-| Framework preset | None (또는 Vite) |
-| Build command | `npm run build` |
-| Build output directory | `dist` |
-| Environment variables (선택) | `NODE_VERSION` = `22` (빌드가 Node 버전 오류로 실패할 때만) |
+주소는 `bnk-ecm.<계정 하위도메인>.workers.dev` 형태입니다. 가운데 계정 하위도메인(예: 아이디)을 바꾸려면 Workers & Pages 화면의 **Your subdomain → Change**에서 바꿉니다. 같은 계정의 다른 Worker 주소도 함께 바뀌니 주의하세요.
 
-첫 배포가 끝나면 `https://<프로젝트이름>.pages.dev` 주소가 생깁니다. 이 단계에서 접속하면 “D1 데이터베이스가 연결되지 않았습니다”가 보이는 것이 정상입니다.
-
-### 1-3. D1 데이터베이스 연결
-1. 대시보드 → **Storage & Databases** → **D1** → **Create** → 이름 `ecm-desk` 로 만듭니다.
-2. Pages 프로젝트 → **Settings** → **Bindings** → **Add** → **D1 database**
-   - Variable name: **`DB`** (반드시 대문자 DB)
-   - D1 database: `ecm-desk`
-3. 테이블은 사이트가 처음 열릴 때 자동으로 만들어집니다. SQL을 직접 실행할 필요가 없습니다.
+### 1-3. (다른 방법) Pages로 올리기
+대시보드에서 Pages로 만들 수 있으면 `bnk-ecm.pages.dev`처럼 계정 이름이 없는 주소가 됩니다. 이 저장소는 Pages로도 그대로 배포됩니다.
+- Build command `npm run build`, Build output directory `dist`
+- D1은 직접 만들고(Storage & Databases → D1 → Create), 프로젝트 **Settings → Bindings → Add → D1 database**에서 Variable name **`DB`**로 연결한 뒤 다시 배포합니다.
 
 ### 1-4. API 키 등록
 API 키는 GitHub가 아니라 **Cloudflare**에 넣습니다. 코드는 Cloudflare 서버에서 실행되므로 키도 그곳에 있어야 하고, GitHub 저장소에 키를 적으면 저장소를 볼 수 있는 사람 누구에게나 노출됩니다. Cloudflare의 Secret은 암호화되어 서버만 읽을 수 있고 브라우저에는 전달되지 않습니다.
-Pages 프로젝트 → **Settings** → **Variables and Secrets** → **Add** (종류는 *Secret* 권장).
+Worker(또는 Pages 프로젝트) → **Settings** → **Variables and Secrets** → **Add**, 종류는 **Secret**으로 넣습니다.
 
 | 이름 | 용도 | 발급처 |
 | --- | --- | --- |
@@ -54,7 +49,7 @@ Pages 프로젝트 → **Settings** → **Variables and Secrets** → **Add** (�
 | `SITE_PASSWORD` | (선택) 팀 공용 비밀번호로 접속 제한 | 직접 정함 |
 | `NEWS_FEEDS` | (선택) 뉴스 매체 바꾸기 | 예: `[{"name":"한국경제","url":"https://www.hankyung.com/feed/finance"}]` |
 
-키를 넣거나 바꾼 뒤에는 **Deployments → 최신 배포 → Retry deployment** 로 다시 배포해야 반영됩니다.
+Worker는 키를 저장(Deploy)하면 바로 반영됩니다. Pages는 키를 넣거나 바꾼 뒤 **Deployments → 최신 배포 → Retry deployment**로 다시 배포해야 반영됩니다.
 키가 없는 기능은 꺼진 상태로 표시되고, 나머지는 정상 동작합니다(예: SEIBRO 키가 없어도 직접 입력은 가능).
 
 ### 1-5. 확인
@@ -115,7 +110,8 @@ Pages 프로젝트 → **Settings** → **Variables and Secrets** → **Add** (�
 
 | 증상 | 확인할 것 |
 | --- | --- |
-| “D1 데이터베이스가 연결되지 않았습니다” | 1-3 바인딩 이름이 `DB` 인지, 재배포했는지 |
+| “D1 데이터베이스가 연결되지 않았습니다” | Worker: 첫 배포 기록에 D1 생성 줄이 있는지 / Pages: 바인딩 이름이 `DB`인지, 재배포했는지 |
+| Worker 배포 실패 “name … must match” | Cloudflare의 Worker 이름과 `wrangler.jsonc`의 `name`을 같게 |
 | DART 수집 0건 | 키 등록·재배포 여부, 기간이 3개월 이하인지 |
 | KRX 오류(401/403) | openapi.krx.co.kr 에서 각 API의 **이용신청 승인** 여부 |
 | SEIBRO “리다이렉트 응답” 오류 | 인증키 승인 상태, 호출 서버 IP 제한 여부(예탁원 문의) |

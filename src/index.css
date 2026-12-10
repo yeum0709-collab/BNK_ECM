@@ -7,7 +7,7 @@
     -webkit-text-size-adjust: 100%;
   }
   body {
-    @apply bg-paper font-sans text-body text-ink antialiased;
+    @apply bg-paper font-sans text-body font-bold text-ink antialiased;
     font-feature-settings: 'tnum' 1;
     word-break: keep-all;
   }

@@ -76,6 +76,9 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
+      {/* 가운데 워터마크: public/logo.png 를 올리면 표시됨 */}
+      <img src="/logo.png" alt="" aria-hidden="true" onError={(e) => (e.currentTarget.style.display = 'none')}
+        className="pointer-events-none fixed left-1/2 top-1/2 z-0 w-[min(60vw,640px)] -translate-x-1/2 -translate-y-1/2 select-none opacity-[0.06]" />
       <Masthead
         tabs={TABS}
         current={tab}
@@ -94,7 +97,7 @@ export default function App() {
           미리보기 화면입니다. 예시 데이터로 동작하며 입력 내용은 이 브라우저에만 남습니다.
         </div>
       )}
-      <main className="mx-auto max-w-[1480px] px-4 pb-24 pt-6 sm:px-6">
+      <main className="relative z-[1] mx-auto max-w-[1480px] px-4 pb-24 pt-6 sm:px-6">
         <Current session={session} onChanged={refreshSummary} onMarkets={setMarkets} toast={toast} />
       </main>
       <NameDialog

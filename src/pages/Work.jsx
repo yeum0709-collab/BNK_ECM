@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, store } from '../lib/api.js';
+import writeXlsxFile from 'write-excel-file/browser';
 import { d8, dDay, dDayText, eokRaw, mmddhhmm } from '../lib/format.js';
 import ComboBox from '../components/ComboBox.jsx';
 import { Drawer, Empty, Field, Modal, Spinner, useConfirm } from '../components/ui.jsx';
@@ -117,6 +118,9 @@ export default function Work({ toast, onChanged }) {
               ))}
             </select>
             <input className="field w-48" placeholder="회사·내용 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+            <button className="btn-quiet" disabled={!shown.length} onClick={() => exportExcel(shown, view === 'drop')}>
+              엑셀 다운로드
+            </button>
             {view !== 'drop' && (
               <button className="btn-primary" onClick={() => setEditing({ rm_id: currentRm?.id || null })} disabled={!rms}>
                 새 딜 등록
@@ -464,4 +468,24 @@ function RmDialog({ rm, onClose, onDone, toast }) {
       </div>
     </Modal>
   );
+}
+
+async function exportExcel(rows, drop) {
+  const cols = [
+    ['RM', (d) => d.rm_name], ['회사', (d) => d.company], ['딜명', (d) => d.title], ['딜 종류', (d) => d.deal_type],
+    ['규모(억원)', (d) => (d.amount ?? null)], ['단계', (d) => d.stage], ['담당 PM', (d) => d.pm],
+    ['영업진행현황', (d) => d.sales_status], ['실무진행현황', (d) => d.work_status],
+    ...(drop ? [['Drop 사유', (d) => d.drop_reason], ['Drop일', (d) => (d.dropped_at || '').slice(0, 10)]] : [['다음 할 일', (d) => d.next_action], ['기한', (d) => d.due_date]]),
+    ['최종 수정', (d) => (d.updated_at || '').slice(0, 10)], ['수정자', (d) => d.updated_by],
+  ];
+  const head = cols.map(([t]) => ({ value: t, fontWeight: 'bold', backgroundColor: '#E3EFF1' }));
+  const body = rows.map((d) => cols.map(([, f]) => {
+    const v = f(d);
+    return v === null || v === undefined || v === '' ? null : { value: typeof v === 'number' ? v : String(v), wrap: true };
+  }));
+  const day = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  await writeXlsxFile([head, ...body], {
+    fileName: `업무현황_${drop ? 'Drop_' : ''}${day}.xlsx`,
+    columns: cols.map(([t]) => ({ width: /현황|사유|할 일/.test(t) ? 40 : 14 })),
+  });
 }

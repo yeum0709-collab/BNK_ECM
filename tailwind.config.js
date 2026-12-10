@@ -14,7 +14,7 @@ export default {
         caution: '#A86200',
       },
       fontFamily: {
-        sans: ['"IBM Plex Sans KR"', '"Apple SD Gothic Neo"', '"Malgun Gothic"', 'sans-serif'],
+        sans: ['Dotum', '돋움', 'DotumChe', '"Apple SD Gothic Neo"', '"Malgun Gothic"', 'sans-serif'], // 굵은 돋움체
       },
       fontSize: {
         meta: ['12px', '16px'],

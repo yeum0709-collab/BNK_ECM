@@ -10,7 +10,8 @@ src/                 화면(React + Vite + Tailwind)
   pages/             News, Work(업무 현황), Issuance(발행 현황), Direct(직접 투자)
   components/        Masthead(탭 메뉴), ComboBox(고르거나 새로 입력), ui, useJob(수집 진행)
   lib/               api(서버 호출), format(억원·날짜 표기), demo(미리보기 데이터)
-functions/api/[[path]].js   Cloudflare Pages Functions 입구 → server/router.js
+functions/api/[[path]].js   Pages로 배포할 때의 입구 → server/router.js
+server/worker.js     Workers로 배포할 때의 입구(wrangler.jsonc) → server/router.js
 server/
   router.js          /api/* 경로 표 — 새 API는 ROUTES에 한 줄
   db.js              D1 스키마(자동 생성), 기본 선택목록, 마이그레이션
