@@ -130,13 +130,14 @@ export function safeArr(s) {
 }
 
 /** 목록 조회 */
-export async function listIssues(env, { view = 'new', from, to, category, q, includeHidden } = {}) {
+export async function listIssues(env, { view = 'new', from, to, category, q, includeHidden, includeClosed } = {}) {
   const where = [];
   const vals = [];
   const dateCol = view === 'put' ? 'COALESCE(put_date, call_date)' : view === 'maturity' ? 'maturity_date' : 'COALESCE(rcept_dt, board_date, pay_date)';
   if (from) where.push(`${dateCol} >= ?`), vals.push(from);
   if (to) where.push(`${dateCol} <= ?`), vals.push(to);
   if (view !== 'new') where.push(`category IN ('CB','BW','EB')`);
+  if (view !== 'new' && !includeClosed) where.push('(remaining IS NULL OR remaining > 0)'); // 전액 상환·전환된 사채는 기본 숨김
   if (category) {
     const cats = String(category).split(',').filter(Boolean);
     if (cats.length) where.push(`category IN (${cats.map(() => '?').join(',')})`), vals.push(...cats);

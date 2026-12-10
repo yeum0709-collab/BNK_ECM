@@ -3,16 +3,16 @@
 //    「조기상환청구권(Put Option)에 관한 사항」「매도청구권(Call Option)에 관한 사항」 문장에서 찾는다.
 //  - 문구가 회사마다 달라 100% 정확하지는 않다. 찾은 문장을 yield_src 에 남겨 화면에서 확인할 수 있게 한다.
 // ──────────────────────────────────────────────
-import { fetchT, HttpError } from '../util.js';
+import { HttpError } from '../util.js';
+import { dartFetch } from './dart.js';
 
 const BASE = 'https://opendart.fss.or.kr/api';
 
 /** 공시 원문 ZIP → 본문 텍스트 */
 export async function fetchDocumentText(env, budget, rceptNo) {
   if (!env.DART_API_KEY) throw new HttpError(400, 'DART_API_KEY가 설정되지 않았습니다.');
-  budget?.take();
   const url = `${env.DART_BASE || BASE}/document.xml?crtfc_key=${encodeURIComponent(env.DART_API_KEY)}&rcept_no=${rceptNo}`;
-  const res = await fetchT(url, {}, 20000);
+  const res = await dartFetch(env, budget, url, 25000);
   if (!res.ok) throw new Error(`DART 원문 HTTP ${res.status}`);
   const buf = new Uint8Array(await res.arrayBuffer());
   if (!(buf[0] === 0x50 && buf[1] === 0x4b)) {

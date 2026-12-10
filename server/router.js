@@ -6,6 +6,7 @@ import { isAuthed, loginCookie, logoutCookie, passwordRequired } from './auth.js
 import * as news from './routes/news.js';
 import * as work from './routes/work.js';
 import * as iss from './routes/issuance.js';
+import * as sync from './routes/sync.js';
 
 const ROUTES = [
   ['GET', '/api/session', session, { public: true }],
@@ -42,9 +43,9 @@ const ROUTES = [
   ['DELETE', '/api/issues/:id', iss.deleteIssue],
   ['POST', '/api/issues/:id/unlock', iss.unlockIssue],
 
-  ['POST', '/api/jobs', iss.postJob],
-  ['GET', '/api/jobs/:id', iss.getJobInfo],
-  ['POST', '/api/jobs/:id/step', iss.postJobStep],
+  ['GET', '/api/sync/status', sync.status],
+  ['POST', '/api/sync/run', sync.run],
+  ['GET', '/api/diag', sync.diag],
 
   ['GET', '/api/investments', iss.listInvestments],
   ['POST', '/api/investments', iss.createInvestment],

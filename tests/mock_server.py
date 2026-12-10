@@ -1,5 +1,6 @@
 """로컬 통합 테스트용 가짜 DART / KRX / SEIBRO / KIND 서버 (python3 tests/mock_server.py)"""
 import json
+import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -91,6 +92,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(SEIBRO_RED.replace("{d}", params.get("ERLY_RED_DT", "")), "text/xml; charset=utf-8")
             if api == "getBondStatInfo":
                 return self.send(SEIBRO_STAT, "text/xml; charset=utf-8")
+            if api == "getXrcStkStatInfo":
+                return self.send('<SeibroAPI><vector result="1"><data><result><BOND_ISIN value="' + os.environ.get("MOCK_RESOLVE_ISIN", "KR6123453333") + '"/><BOND_SECN_NM value="테스트전자3(사모/전)"/><BOND_KIND_NM value="전환사채"/><XRC_PRICE value="8450"/></result></data></vector></SeibroAPI>', "text/xml; charset=utf-8")
             return self.send('<SeibroAPI><vector result="0"></vector></SeibroAPI>', "text/xml")
         if p == "/kind":
             return self.send(KIND_HTML.encode("euc-kr"), "application/vnd.ms-excel")

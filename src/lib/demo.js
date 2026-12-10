@@ -209,9 +209,40 @@ function route(method, seg, qs, body) {
     if (method === 'DELETE') id.startsWith('manual:') ? (db.issues = db.issues.filter((i) => i !== x)) : (x.hidden = 1);
     return x;
   }
-  if (a === 'jobs') {
-    if (method === 'POST' && !b) return { id: 'demo', kind: body.kind, state: 'running', done: 0, total: 3, pending: 3, stats: { inserted: 0, updated: 0, skipped: 0, errors: 0 }, log: ['미리보기에서는 실제 API를 호출하지 않습니다.'] };
-    return { id: 'demo', kind: 'dart_sync', state: 'done', done: 3, total: 3, pending: 0, stats: { inserted: 0, updated: 0, skipped: 0, errors: 0 }, log: ['미리보기에서는 실제 API를 호출하지 않습니다.', '완료'] };
+  if (a === 'sync') {
+    const st = {
+      today: t,
+      keys: { dart: true, seibro: true },
+      queue: { daily: 0, backfill: 214 },
+      running: false,
+      backfill: { start: add(t, -1826), reached: add(t, -690), done: false, pct: 38, years: 5, started: true },
+      lastRunAt: new Date(Date.now() - 40000).toISOString(),
+      dailyLast: t,
+      lastError: null,
+      usage: { dart: 6120, seibro: 1480, dartLimit: 18000 },
+      db: { issues: db.issues.length, oldest: add(t, -690), open: db.issues.filter((x) => ['CB', 'BW', 'EB'].includes(x.category)).length },
+      logs: [
+        { at: new Date(Date.now() - 40000).toISOString(), level: 'info', msg: `DART 주요사항보고서 ${add(t, -750)}~${add(t, -691)} 확인 (58쪽)` },
+        { at: new Date(Date.now() - 100000).toISOString(), level: 'info', msg: `과거 채우기: ${add(t, -750)} ~ ${add(t, -691)} 구간 시작` },
+        { at: new Date(Date.now() - 9 * 3600000).toISOString(), level: 'info', msg: '일일 업데이트 시작 — 작업 1,312건' },
+      ],
+    };
+    if (b === 'run') return { processed: 0, calls: 0, status: st };
+    return st;
+  }
+  if (a === 'diag') {
+    return {
+      at: now(),
+      colo: 'ICN',
+      results: [
+        { name: 'DART (https)', ok: true, ms: 412, msg: '정상 (미리보기 — 실제 요청 없음)' },
+        { name: 'DART (http)', ok: true, ms: 388, msg: '정상 (미리보기 — 실제 요청 없음)' },
+        { name: 'KRX', ok: true, ms: 205, msg: '정상 (미리보기 — 실제 요청 없음)' },
+        { name: 'SEIBRO', ok: true, ms: 640, msg: '정상 (미리보기 — 실제 요청 없음)' },
+        { name: 'KIND', ok: true, ms: 910, msg: '정상 (미리보기 — 실제 요청 없음)' },
+        { name: 'Yahoo', ok: true, ms: 120, msg: '정상 (미리보기 — 실제 요청 없음)' },
+      ],
+    };
   }
   if (a === 'investments') {
     if (!b && method === 'GET') return { rows: db.investments, prices: { _date: add(t, -1).replace(/-/g, ''), 900001: [9120, 2.1], 900002: [2480, -1.4] } };

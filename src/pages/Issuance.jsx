@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { d8, eok, pct, n0, dDay, dDayText, lastWeek, thisWeek, todayIso, addDaysIso, toTsv, downloadCsv, dartUrl, EOK } from '../lib/format.js';
 import ComboBox from '../components/ComboBox.jsx';
-import { ChipToggle, Drawer, Empty, Field, Modal, Notice, OX, Segmented, Spinner, useConfirm } from '../components/ui.jsx';
-import { useJob } from '../components/useJob.js';
+import { ChipToggle, Drawer, Empty, Field, Notice, OX, Segmented, Spinner, useConfirm } from '../components/ui.jsx';
+import SyncPanel from '../components/SyncPanel.jsx';
 
 const VIEWS = [
   { value: 'new', label: '신규발행' },
@@ -20,8 +20,6 @@ function defaultRange(view) {
   return { from: t, to: addDaysIso(t, 90) };
 }
 
-const JOB_LABEL = { dart_sync: 'DART 공시 수집', seibro_puts: '조기상환 일정 수집', seibro_universe: '과거 발행분 수집', seibro_refresh: '잔여금액 갱신' };
-
 export default function Issuance({ session, toast, onChanged }) {
   const [view, setView] = useState('new');
   const [range, setRange] = useState(() => defaultRange('new'));
@@ -30,32 +28,31 @@ export default function Issuance({ session, toast, onChanged }) {
   const [rows, setRows] = useState(null);
   const [options, setOptions] = useState({});
   const [editing, setEditing] = useState(null);
-  const [universeOpen, setUniverseOpen] = useState(false);
+  const [closed, setClosed] = useState(false);
   const [confirm, confirmNode] = useConfirm();
   const keys = session?.keys || {};
 
   const load = async () => {
     setRows(null);
     try {
-      setRows(await api('/issues', { query: { view, from: range.from, to: range.to } }));
+      setRows(await api('/issues', { query: { view, from: range.from, to: range.to, closed: closed ? 1 : undefined } }));
     } catch (e) {
       setRows([]);
       toast(e.message, 'error');
     }
   };
-  const job = useJob('ecm.issuance.job', async (j) => {
-    toast(`${JOB_LABEL[j.kind] || '수집'} 완료 — 신규 ${j.stats.inserted}건, 갱신 ${j.stats.updated}건`);
+  const afterSync = async () => {
     await load();
     api('/options').then(setOptions);
     onChanged?.();
-  });
+  };
 
   useEffect(() => {
     api('/options').then(setOptions).catch(() => {});
   }, []);
   useEffect(() => {
     load();
-  }, [view, range.from, range.to]);
+  }, [view, range.from, range.to, closed]);
 
   const switchView = (v) => {
     setView(v);
@@ -99,7 +96,6 @@ export default function Issuance({ session, toast, onChanged }) {
     }
   };
 
-  const jobBusy = job.running;
   const presets =
     view === 'new'
       ? [
@@ -120,35 +116,15 @@ export default function Issuance({ session, toast, onChanged }) {
         <h1 className="text-h2 font-semibold tracking-[-0.01em]">발행 현황</h1>
         <Segmented value={view} onChange={switchView} options={VIEWS} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {view === 'new' && (
-            <button className="btn-primary" disabled={jobBusy || !keys.dart} title={keys.dart ? '' : 'DART 인증키를 먼저 등록하세요'} onClick={() => job.start('dart_sync', range)}>
-              DART에서 불러오기
-            </button>
-          )}
-          {view === 'put' && (
-            <button className="btn-primary" disabled={jobBusy || !keys.seibro} title={keys.seibro ? '' : 'SEIBRO 인증키를 먼저 등록하세요'} onClick={() => job.start('seibro_puts', range)}>
-              SEIBRO 조기상환 일정 불러오기
-            </button>
-          )}
-          {view !== 'new' && (
-            <>
-              <button className="btn-quiet" disabled={jobBusy || !keys.seibro} onClick={() => job.start('seibro_refresh', {})}>
-                잔여금액 갱신
-              </button>
-              {view === 'maturity' && (
-                <button className="btn-quiet" disabled={jobBusy || !keys.seibro} onClick={() => setUniverseOpen(true)}>
-                  과거 발행분 모으기
-                </button>
-              )}
-            </>
-          )}
           <button className="btn-quiet" onClick={() => setEditing({ category: 'CB' })}>
             직접 추가
           </button>
         </div>
       </div>
 
-      {/* 조건 */}
+      <SyncPanel onUpdated={afterSync} toast={toast} />
+
+      {/* 보기 조건(데이터는 자동으로 쌓이고, 여기서는 보고 싶은 기간만 고른다) */}
       <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex items-center gap-2">
           <input className="field h-8 w-[136px] text-cell" type="date" value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} aria-label="시작일" />
@@ -164,9 +140,14 @@ export default function Issuance({ session, toast, onChanged }) {
         </div>
         <ChipToggle options={view === 'new' ? CATS_NEW : CATS_BOND} value={cats} onChange={setCats} />
         <input className="field h-8 w-52 text-cell" placeholder="회사·주관사·메모 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+        {view !== 'new' && (
+          <label className="flex cursor-pointer items-center gap-1.5 text-meta text-ink-2">
+            <input type="checkbox" className="accent-harbor" checked={closed} onChange={(e) => setClosed(e.target.checked)} />
+            전액 상환·전환된 사채도 보기
+          </label>
+        )}
       </div>
 
-      <JobPanel job={job} />
       {!keys.dart && view === 'new' && <Notice tone="warn">DART 인증키가 등록되지 않아 자동 수집을 쓸 수 없습니다. 직접 추가는 가능합니다.</Notice>}
       {!keys.seibro && view !== 'new' && (
         <Notice tone="warn">SEIBRO 인증키가 등록되지 않아 조기상환 일정·잔여금액을 자동으로 받을 수 없습니다. 신규발행에서 모은 CB/BW/EB의 만기일과 직접 입력한 일정은 그대로 표시됩니다.</Notice>
@@ -183,10 +164,10 @@ export default function Issuance({ session, toast, onChanged }) {
         <div className="mt-4">
           <Empty title={rows.length ? '조건에 맞는 항목이 없습니다' : `${d8(range.from)} ~ ${d8(range.to)} 기간에 등록된 항목이 없습니다`}>
             {view === 'new'
-              ? '‘DART에서 불러오기’를 누르면 기간 내 유상증자·소액공모·CB·BW·EB 발행 공시를 모읍니다. 과거 기간을 지정하면 만기도래 대상도 함께 쌓입니다.'
+              ? '유상증자·소액공모·CB·BW·EB 발행 공시는 매일 0시에 자동으로 쌓입니다. 오늘 공시를 바로 보려면 위의 ‘지금 업데이트’를 누르세요.'
               : view === 'put'
-                ? '‘SEIBRO 조기상환 일정 불러오기’로 예탁원에 등록된 Put/Call 일정을 모으거나, 직접 추가로 조기상환일을 입력하세요.'
-                : '신규발행 탭에서 모은 CB/BW/EB 가운데 만기일이 이 기간에 있는 종목이 표시됩니다. ‘과거 발행분 모으기’로 예탁원 발행내역에서 대상을 채울 수 있습니다.'}
+                ? '예탁원에 등록된 Put/Call 일정은 매일 자동으로 반영됩니다. 과거 5년 채우기가 진행 중이면 대상이 점점 늘어납니다. 직접 추가로 입력할 수도 있습니다.'
+                : '모아 둔 CB·BW·EB 가운데 만기일이 이 기간에 있는 종목이 표시됩니다. 과거 5년 채우기가 끝나면 대부분의 만기도래 대상이 들어옵니다.'}
           </Empty>
         </div>
       ) : (
@@ -247,7 +228,6 @@ export default function Issuance({ session, toast, onChanged }) {
           toast(msg);
         }}
       />
-      <UniverseDialog open={universeOpen} onClose={() => setUniverseOpen(false)} onStart={(r) => (setUniverseOpen(false), job.start('seibro_universe', r))} />
       {confirmNode}
     </div>
   );
@@ -404,61 +384,6 @@ function Summary({ rows, view }) {
   );
 }
 
-// ── 수집 진행 상황 ───────────────────────────
-function JobPanel({ job }) {
-  const j = job.job;
-  if (!j && !job.error) return null;
-  const pct = j?.total ? Math.round((j.done / j.total) * 100) : 0;
-  return (
-    <div className="mb-3 rounded-md border border-rule bg-white px-4 py-3">
-      {j && (
-        <>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-body font-medium">{JOB_LABEL[j.kind] || '수집 작업'}</span>
-            <span className="text-meta tabular-nums text-ink-2">
-              {j.done} / {j.total} 단계{j.state === 'done' ? ' 완료' : ''}
-            </span>
-            <span className="text-meta text-ink-3">
-              신규 {j.stats?.inserted || 0}, 갱신 {j.stats?.updated || 0}
-              {j.stats?.errors ? `, 오류 ${j.stats.errors}` : ''}
-            </span>
-            <div className="ml-auto flex gap-2">
-              {job.running && (
-                <button className="btn-quiet btn-sm" onClick={job.pause}>
-                  일시정지
-                </button>
-              )}
-              {!job.running && j.state !== 'done' && (
-                <button className="btn-primary btn-sm" onClick={job.resume}>
-                  이어서 진행
-                </button>
-              )}
-              {!job.running && (
-                <button className="btn-ghost btn-sm" onClick={job.clear}>
-                  닫기
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-paper">
-            <div className="h-full rounded-full bg-harbor transition-[width] duration-300" style={{ width: `${j.state === 'done' ? 100 : pct}%` }} />
-          </div>
-          {j.log?.length > 0 && (
-            <ul className="mt-2 max-h-24 overflow-y-auto text-meta text-ink-2">
-              {j.log.slice(-5).map((l, i) => (
-                <li key={i} className="truncate">
-                  {l}
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
-      {job.error && <p className="mt-1 text-meta text-up">{job.error}</p>}
-    </div>
-  );
-}
-
 // ── 상세·직접 추가 ───────────────────────────
 const FORM_FIELDS = [
   ['category', '구분', 'cat'],
@@ -605,36 +530,5 @@ function IssueDrawer({ issue, options, onClose, onSaved, toast, confirm }) {
         ))}
       </div>
     </Drawer>
-  );
-}
-
-function UniverseDialog({ open, onClose, onStart }) {
-  const t = todayIso();
-  const [r, setR] = useState({ from: addDaysIso(t, -365 * 3 - 90), to: addDaysIso(t, -365 * 3 + 90) });
-  return (
-    <Modal
-      open={open}
-      title="과거 발행분 모으기"
-      onClose={onClose}
-      footer={
-        <>
-          <button className="btn-quiet" onClick={onClose}>
-            취소
-          </button>
-          <button className="btn-primary" onClick={() => onStart(r)}>
-            모으기 시작
-          </button>
-        </>
-      }
-    >
-      <p className="mb-3 text-body text-ink-2">
-        예탁원 발행내역에서 아래 기간에 <b>발행된</b> CB·BW·EB 가운데 잔액이 남은 종목을 모읍니다. 만기 3년 사채가 많으므로 기본값은 약 3년 전 6개월입니다. 한 번에 최대 400일까지 가능합니다.
-      </p>
-      <div className="flex items-center gap-2">
-        <input className="field" type="date" value={r.from} onChange={(e) => setR((x) => ({ ...x, from: e.target.value }))} />
-        <span className="text-ink-3">~</span>
-        <input className="field" type="date" value={r.to} onChange={(e) => setR((x) => ({ ...x, to: e.target.value }))} />
-      </div>
-    </Modal>
   );
 }

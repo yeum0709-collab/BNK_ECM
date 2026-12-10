@@ -158,18 +158,22 @@ const TABLES = [
      updated_by TEXT
    )`,
 
-  // 대량 수집 작업(여러 번에 나눠 처리)
-  `CREATE TABLE IF NOT EXISTS jobs (
-     id TEXT PRIMARY KEY,
-     kind TEXT,
-     params TEXT,
-     state TEXT,
-     queue TEXT,
-     done INTEGER DEFAULT 0,
-     total INTEGER DEFAULT 0,
-     log TEXT,
-     created_at TEXT,
-     updated_at TEXT
+  // 자동 수집 할 일 목록(1분마다 조금씩 처리) — server/sync.js
+  `CREATE TABLE IF NOT EXISTS tasks (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     pri INTEGER NOT NULL,
+     src TEXT,
+     payload TEXT NOT NULL,
+     tries INTEGER DEFAULT 0,
+     created_at TEXT
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_order ON tasks(pri, id)`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_src ON tasks(src, pri)`,
+  `CREATE TABLE IF NOT EXISTS sync_log (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at TEXT,
+     level TEXT,
+     msg TEXT
    )`,
 ];
 
@@ -209,7 +213,7 @@ let ready = false;
 export async function ensureSchema(env) {
   if (ready) return;
   if (!env.DB) {
-    throw Object.assign(new Error('D1 데이터베이스가 연결되지 않았습니다. Cloudflare Pages 설정 > 바인딩에서 변수 이름 DB로 D1을 연결하세요.'), { status: 500 });
+    throw Object.assign(new Error('D1 데이터베이스가 연결되지 않았습니다. Cloudflare Workers 설정 > Bindings에서 변수 이름 DB로 D1을 연결하세요.'), { status: 500 });
   }
   await env.DB.batch(TABLES.map((s) => env.DB.prepare(s)));
 

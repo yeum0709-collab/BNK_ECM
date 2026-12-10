@@ -133,8 +133,8 @@ export default function Masthead({ tabs, current, onSelect, status = {}, session
 function KeyDot({ on, label }) {
   return (
     <span className="inline-flex items-center gap-1.5" title={on ? `${label} 인증키 등록됨` : `${label} 인증키 미등록`}>
-      <span className={`h-1.5 w-1.5 rounded-full ${on ? 'bg-harbor' : 'bg-rule-strong'}`} />
-      <span className={on ? 'text-ink' : 'text-ink-3'}>{label}</span>
+      <span className={`h-2 w-2 rounded-full ${on ? 'bg-[#1F9D55] ring-2 ring-[#1F9D55]/20' : 'border border-ink-3 bg-white'}`} />
+      <span className={on ? 'text-ink' : 'text-ink-3 line-through decoration-ink-3/60'}>{label}</span>
     </span>
   );
 }

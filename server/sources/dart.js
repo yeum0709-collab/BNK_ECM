@@ -6,20 +6,44 @@
 //  - 증권신고서 estkRs / bdRs               : 지분·채무증권 신고서(인수인 = 주관사)
 //  - 기업개황 company.json                  : 본사 주소(부울경 판단)
 // ──────────────────────────────────────────────
-import { fetchT, num, sum, clean, parseKoDate, MARKET, HttpError } from '../util.js';
+import { fetchT, num, sum, clean, parseKoDate, MARKET, HttpError, UA } from '../util.js';
 
 const BASE = 'https://opendart.fss.or.kr/api';
 
+/**
+ * DART 요청 — 응답이 늦으면 한 번 더, 그래도 안 되면 http 주소로 한 번 더 시도한다.
+ * (해외 서버에서 DART로 가는 연결이 가끔 오래 걸려 "The operation was aborted"가 나던 문제)
+ */
+export async function dartFetch(env, budget, url, ms = 25000) {
+  if (env.DART_TIMEOUT_MS) ms = Number(env.DART_TIMEOUT_MS) || ms;
+  const tries = [url, url];
+  if (!env.DART_BASE && env.DART_HTTP_FALLBACK !== '0') tries.push(url.replace(/^https:/, 'http:'));
+  let last;
+  for (let i = 0; i < tries.length; i++) {
+    budget?.take(1, 'dart');
+    try {
+      const res = await fetchT(tries[i], { headers: { 'user-agent': UA, accept: '*/*' } }, ms);
+      if (res.status >= 500) throw new Error(`HTTP ${res.status}`);
+      return res;
+    } catch (e) {
+      if (e.budget) throw e;
+      last = e;
+    }
+  }
+  const why = last?.name === 'AbortError' || /abort/i.test(last?.message || '') ? `${Math.round(ms / 1000)}초 안에 응답 없음` : last?.message || '연결 실패';
+  throw new Error(`DART 서버 응답 없음(${why}) — 잠시 뒤 자동으로 다시 시도합니다`);
+}
+
 export async function dartGet(env, budget, path, params = {}) {
   if (!env.DART_API_KEY) throw new HttpError(400, 'DART_API_KEY가 설정되지 않았습니다.');
-  budget?.take();
   const u = new URL((env.DART_BASE || BASE) + path); // DART_BASE: 로컬 테스트용
   u.searchParams.set('crtfc_key', env.DART_API_KEY);
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, v);
-  const res = await fetchT(u.toString());
+  const res = await dartFetch(env, budget, u.toString());
   if (!res.ok) throw new Error(`DART HTTP ${res.status}`);
   const j = await res.json();
   if (j.status === '013') return { ...j, list: [], group: [] }; // 조회된 데이터 없음
+  if (j.status === '020') throw new Error('DART 하루 사용한도(약 2만 건)를 넘었습니다 — 내일 0시 이후 이어서 진행합니다');
   if (j.status !== '000') throw new Error(`DART ${j.status} ${j.message || ''}`.trim());
   return j;
 }

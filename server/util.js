@@ -81,13 +81,15 @@ export class Budget {
   constructor(limit = 40) {
     this.limit = limit;
     this.used = 0;
+    this.bySrc = {}; // 출처별 사용량(DART 하루 한도 관리용)
   }
   get left() {
     return this.limit - this.used;
   }
-  take(n = 1) {
+  take(n = 1, src = 'other') {
     if (this.used + n > this.limit) throw new BudgetExhausted();
     this.used += n;
+    this.bySrc[src] = (this.bySrc[src] || 0) + n;
   }
 }
 export class BudgetExhausted extends Error {

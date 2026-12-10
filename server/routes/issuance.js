@@ -1,8 +1,7 @@
-// 발행 현황 + 수집 작업 + 직접 투자
+// 발행 현황 + 직접 투자 (자동 수집은 routes/sync.js)
 // ──────────────────────────────────────────────
 import { json, HttpError, readJson, nowIso, actor, Budget } from '../util.js';
 import { listIssues, patchManual, unlock, getIssue, ISSUE_EDITABLE, normalizeValue } from '../issues.js';
-import { createJob, stepJob, getJob } from '../jobs.js';
 import { rememberMany, remember } from '../db.js';
 import { closingPrices } from '../sources/krx.js';
 
@@ -16,6 +15,7 @@ export async function getIssues(req, env, url) {
     category: p.get('category'),
     q: p.get('q'),
     includeHidden: p.get('hidden') === '1',
+    includeClosed: p.get('closed') === '1',
   });
   return json(rows);
 }
@@ -58,14 +58,6 @@ export async function deleteIssue(req, env, url, { id }) {
   else await env.DB.prepare('UPDATE issues SET hidden = 1, updated_at = ?, updated_by = ? WHERE id = ?').bind(nowIso(), actor(req), key).run();
   return json({ ok: true });
 }
-
-// ── 수집 작업 ────────────────────────────────
-export async function postJob(req, env) {
-  const { kind, params } = await readJson(req);
-  return json(await createJob(env, kind, params || {}), 201);
-}
-export const postJobStep = (req, env, url, { id }) => stepJob(env, id).then((r) => json(r));
-export const getJobInfo = (req, env, url, { id }) => getJob(env, id).then((r) => json(r));
 
 // ── 직접 투자 ────────────────────────────────
 const INV_FIELDS = [

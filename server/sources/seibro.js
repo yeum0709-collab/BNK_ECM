@@ -13,7 +13,7 @@ const BASE = 'https://seibro.or.kr/OpenPlatform/callOpenAPI.jsp';
 
 export async function seibroGet(env, budget, apiId, params) {
   if (!env.SEIBRO_API_KEY) throw new HttpError(400, 'SEIBRO_API_KEY가 설정되지 않았습니다.');
-  budget?.take();
+  budget?.take(1, 'seibro');
   const p = Object.entries(params)
     .map(([k, v]) => `${k}:${v}`)
     .join(',');
