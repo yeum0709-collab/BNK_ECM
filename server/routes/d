@@ -1,0 +1,459 @@
+// 발행 현황 + 수집 작업 + 직접 투자
+// ──────────────────────────────────────────────
+import { json, HttpError, readJson, nowIso, actor, Budget } from '../util.js';
+import { listIssues, patchManual, unlock, getIssue, ISSUE_EDITABLE, normalizeValue } from '../issues.js';
+import { createJob, stepJob, getJob } from '../jobs.js';
+import { rememberMany, remember } from '../db.js';
+import { closingPrices } from '../sources/krx.js';
+
+// ── 발행 현황 ────────────────────────────────
+export async function getIssues(req, env, url) {
+  const p = url.searchParams;
+  const rows = await listIssues(env, {
+    view: p.get('view') || 'new',
+    from: p.get('from'),
+    to: p.get('to'),
+    category: p.get('category'),
+    q: p.get('q'),
+    includeHidden: p.get('hidden') === '1',
+  });
+  return json(rows);
+}
+
+export async function createIssue(req, env) {
+  const body = await readJson(req);
+  if (!body.corp_name) throw new HttpError(400, '회사명을 입력하세요.');
+  if (!body.category) throw new HttpError(400, '구분(유상증자·CB 등)을 선택하세요.');
+  const id = `manual:${crypto.randomUUID()}`;
+  const by = actor(req);
+  const cols = ISSUE_EDITABLE.filter((c) => body[c] !== undefined && body[c] !== '');
+  const vals = cols.map((c) => normalizeValue(c, body[c]));
+  const now = nowIso();
+  await env.DB.prepare(
+    `INSERT INTO issues (id, source, ${cols.join(', ')}, locked, created_at, updated_at, updated_by)
+     VALUES (?, 'manual', ${cols.map(() => '?').join(', ')}, ?, ?, ?, ?)`,
+  )
+    .bind(id, ...vals, JSON.stringify(cols), now, now, by)
+    .run();
+  if (body.underwriter) await rememberMany(env, 'underwriter', body.underwriter);
+  return json(await getIssue(env, id), 201);
+}
+
+export async function updateIssue(req, env, url, { id }) {
+  const body = await readJson(req);
+  const row = await patchManual(env, decodeURIComponent(id), body, actor(req));
+  if (!row) throw new HttpError(404, '항목을 찾을 수 없습니다.');
+  if (body.underwriter) await rememberMany(env, 'underwriter', body.underwriter);
+  return json(row);
+}
+
+export async function unlockIssue(req, env, url, { id }) {
+  const { field } = await readJson(req);
+  return json(await unlock(env, decodeURIComponent(id), field));
+}
+
+export async function deleteIssue(req, env, url, { id }) {
+  const key = decodeURIComponent(id);
+  if (key.startsWith('manual:')) await env.DB.prepare('DELETE FROM issues WHERE id = ?').bind(key).run();
+  else await env.DB.prepare('UPDATE issues SET hidden = 1, updated_at = ?, updated_by = ? WHERE id = ?').bind(nowIso(), actor(req), key).run();
+  return json({ ok: true });
+}
+
+// ── 수집 작업 ────────────────────────────────
+export async function postJob(req, env) {
+  const { kind, params } = await readJson(req);
+  return json(await createJob(env, kind, params || {}), 201);
+}
+export const postJobStep = (req, env, url, { id }) => stepJob(env, id).then((r) => json(r));
+export const getJobInfo = (req, env, url, { id }) => getJob(env, id).then((r) => json(r));
+
+// ── 직접 투자 ────────────────────────────────
+const INV_FIELDS = [
+  'name', 'stock_code', 'listed', 'product', 'vehicle', 'round', 'invest_date', 'maturity_date', 'put_date', 'call_date',
+  'amount', 'remaining', 'coupon', 'ytm', 'ytp', 'ytc', 'conv_price', 'refix_floor', 'shares', 'pm', 'status',
+  'is_venture', 'is_bug', 'isin', 'memo',
+];
+const INV_NUM = new Set(['amount', 'remaining', 'coupon', 'ytm', 'ytp', 'ytc', 'conv_price', 'refix_floor', 'shares']);
+
+function pickInv(body) {
+  const out = {};
+  for (const k of INV_FIELDS) {
+    if (body[k] === undefined) continue;
+    let v = body[k];
+    if (typeof v === 'string') v = v.trim();
+    if (v === '') v = null;
+    if (INV_NUM.has(k) && v !== null) {
+      v = Number(String(v).replace(/,/g, ''));
+      if (!Number.isFinite(v)) v = null;
+    }
+    if (k === 'stock_code' && v) v = String(v).padStart(6, '0');
+    out[k] = v;
+  }
+  return out;
+}
+
+export async function listInvestments(req, env) {
+  const r = await env.DB.prepare(`SELECT * FROM investments ORDER BY CASE status WHEN '회수완료' THEN 1 ELSE 0 END, maturity_date`).all();
+  let prices = null;
+  let priceError = null;
+  if (env.KRX_API_KEY && (r.results || []).some((x) => x.stock_code)) {
+    try {
+      prices = await closingPrices(env, new Budget(30), r.results.filter((x) => x.stock_code && x.status !== '회수완료').map((x) => x.stock_code));
+    } catch (e) {
+      priceError = e.message;
+    }
+  }
+  return json({ rows: r.results || [], prices, priceError });
+}
+
+export async function createInvestment(req, env) {
+  const body = pickInv(await readJson(req));
+  if (!body.name) throw new HttpError(400, '종목(회사)명을 입력하세요.');
+  const now = nowIso();
+  const by = actor(req);
+  const cols = Object.keys(body);
+  const r = await env.DB.prepare(
+    `INSERT INTO investments (${cols.join(', ')}, created_at, updated_at, updated_by) VALUES (${cols.map(() => '?').join(', ')}, ?, ?, ?)`,
+  )
+    .bind(...cols.map((c) => body[c]), now, now, by)
+    .run();
+  await remember(env, 'product', body.product);
+  await remember(env, 'vehicle', body.vehicle);
+  await remember(env, 'pm', body.pm);
+  return json(await env.DB.prepare('SELECT * FROM investments WHERE id = ?').bind(r.meta?.last_row_id).first(), 201);
+}
+
+export async function updateInvestment(req, env, url, { id }) {
+  const body = pickInv(await readJson(req));
+  const cols = Object.keys(body);
+  if (cols.length)
+    await env.DB.prepare(`UPDATE investments SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`)
+      .bind(...cols.map((c) => body[c]), nowIso(), actor(req), id)
+      .run();
+  await remember(env, 'product', body.product);
+  await remember(env, 'vehicle', body.vehicle);
+  await remember(env, 'pm', body.pm);
+  return json(await env.DB.prepare('SELECT * FROM investments WHERE id = ?').bind(id).first());
+}
+
+export async function deleteInvestment(req, env, url, { id }) {
+  await env.DB.prepare('DELETE FROM investments WHERE id = ?').bind(id).run();
+  return json({ ok: true });
+}
+
+// News 탭: 미국·국내 증시, 전일 상한가·하한가 업종, 주요 뉴스
+// ──────────────────────────────────────────────
+import { json, Budget, cacheGet, cachePut, ymd } from '../util.js';
+import { US_SYMBOLS, KR_FALLBACK, yahooChart } from '../sources/market.js';
+import { latestDaily, pickIndex, limitState } from '../sources/krx.js';
+import { corpDirectory } from '../sources/kind.js';
+import { feedsFromEnv, fetchFeed, isEcm } from '../sources/rss.js';
+import { num } from '../util.js'; // eslint-disable-line
+
+export async function markets(req, env, url) {
+  const force = url.searchParams.get('refresh') === '1';
+  if (!force) {
+    const c = await cacheGet(env, 'news:markets', 600);
+    if (c) return json(c);
+  }
+  const budget = new Budget(45);
+  const settle = (list) =>
+    Promise.all(
+      list.map(async (s) => {
+        try {
+          return { ...s, ...(await yahooChart(budget, s.sym)) };
+        } catch (e) {
+          return { ...s, error: e.message };
+        }
+      }),
+    );
+  const [us, krY] = await Promise.all([settle(US_SYMBOLS), settle(KR_FALLBACK)]);
+
+  // 국내 지수: KRX 공식 수치(키가 있으면) + 추이선은 Yahoo
+  let kr = krY.map((x) => ({ ...x, source: 'yahoo' }));
+  let krDate = null;
+  if (env.KRX_API_KEY) {
+    try {
+      const [kospi, kosdaq] = await Promise.all([
+        latestDaily(env, budget, 'idx/kospi_dd_trd'),
+        latestDaily(env, budget, 'idx/kosdaq_dd_trd'),
+      ]);
+      krDate = kospi.basDd || kosdaq.basDd;
+      const official = [...pickIndex(kospi.rows, ['코스피', '코스피 200']), ...pickIndex(kosdaq.rows, ['코스닥', '코스닥 150'])];
+      kr = official.map((o) => {
+        const y = krY.find((x) => x.name === o.name);
+        return { ...o, spark: y?.spark || null, source: 'krx' };
+      });
+    } catch (e) {
+      kr = kr.map((x) => ({ ...x, note: `KRX 조회 실패: ${e.message}` }));
+    }
+  }
+  const out = { us, kr, krDate, fetchedAt: Date.now() };
+  if (us.some((x) => !x.error) || krDate) await cachePut(env, 'news:markets', out); // 전부 실패하면 캐시하지 않음
+  return json(out);
+}
+
+export async function limits(req, env, url) {
+  if (!env.KRX_API_KEY) return json({ needKey: 'KRX', message: 'KRX_API_KEY를 등록하면 전일 상한가·하한가가 표시됩니다.' });
+  const key = `news:limits:${ymd()}`;
+  if (url.searchParams.get('refresh') !== '1') {
+    const c = await cacheGet(env, key, 3 * 3600);
+    if (c) return json(c);
+  }
+  const budget = new Budget(45);
+  const [stk, ksq] = await Promise.all([latestDaily(env, budget, 'sto/stk_bydd_trd'), latestDaily(env, budget, 'sto/ksq_bydd_trd')]);
+  // 업종표(KIND)는 CPU를 많이 써서 /api/news/sectors 에서 따로 받아 둔다
+  const dir = (await corpDirectory(env, budget, { cacheOnly: true })) || {};
+  const dirPending = !Object.keys(dir).length;
+  const rows = [...stk.rows.map((r) => ({ ...r, _m: '유가' })), ...ksq.rows.map((r) => ({ ...r, _m: '코스닥' }))];
+  const pick = (state) => {
+    const groups = {};
+    for (const r of rows) {
+      if (limitState(r) !== state) continue;
+      const sector = dir[r.ISU_CD]?.[0] || '업종 미확인';
+      (groups[sector] ||= []).push({
+        code: r.ISU_CD,
+        name: r.ISU_NM,
+        market: r._m,
+        close: num(r.TDD_CLSPRC),
+        rate: num(r.FLUC_RT),
+        value: num(r.ACC_TRDVAL),
+      });
+    }
+    return Object.entries(groups)
+      .map(([sector, items]) => ({ sector, items: items.sort((a, b) => b.value - a.value) }))
+      .sort((a, b) => b.items.length - a.items.length || a.sector.localeCompare(b.sector, 'ko'));
+  };
+  const out = { date: stk.basDd || ksq.basDd, upper: pick('upper'), lower: pick('lower'), dirPending };
+  if (out.date && !dirPending) await cachePut(env, key, out);
+  return json(out);
+}
+
+/** KIND 상장법인목록(업종·지역)을 받아 캐시 — 하루 1회, 단독 요청으로 처리 */
+export async function sectors(req, env) {
+  try {
+    const dir = await corpDirectory(env, new Budget(2));
+    return json({ ok: true, count: Object.keys(dir).length });
+  } catch (e) {
+    return json({ ok: false, error: e.message }, 502);
+  }
+}
+
+export async function headlines(req, env, url) {
+  if (url.searchParams.get('refresh') !== '1') {
+    const c = await cacheGet(env, 'news:headlines', 600);
+    if (c) return json(c);
+  }
+  const budget = new Budget(20);
+  const feeds = feedsFromEnv(env);
+  const results = await Promise.all(
+    feeds.map(async (f) => {
+      try {
+        return { ok: true, items: await fetchFeed(budget, f) };
+      } catch (e) {
+        return { ok: false, name: f.name, error: e.message, items: [] };
+      }
+    }),
+  );
+  const seen = new Set();
+  const cutoff = Date.now() - 2 * 86400000;
+  const items = results
+    .flatMap((r) => r.items)
+    .filter((x) => !x.at || x.at >= cutoff)
+    .sort((a, b) => (b.at || 0) - (a.at || 0))
+    .filter((x) => {
+      const k = x.title.replace(/\s|\[.*?\]/g, '').slice(0, 40);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
+    .slice(0, 60)
+    .map((x) => ({ ...x, ecm: isEcm(x.title) }));
+  const out = { items, failed: results.filter((r) => !r.ok).map((r) => ({ name: r.name, error: r.error })), fetchedAt: Date.now() };
+  if (items.length) await cachePut(env, 'news:headlines', out);
+  return json(out);
+}
+
+// 업무 현황: 담당 RM, 선택 목록(딜 종류·PM·단계 등), 딜
+// ──────────────────────────────────────────────
+import { json, HttpError, readJson, nowIso, actor } from '../util.js';
+import { remember } from '../db.js';
+
+const OPTION_KINDS = ['deal_type', 'stage', 'pm', 'underwriter', 'product', 'vehicle'];
+
+// ── 선택 목록 ────────────────────────────────
+export async function listOptions(req, env) {
+  const r = await env.DB.prepare('SELECT kind, name FROM options ORDER BY kind, sort, name').all();
+  const out = Object.fromEntries(OPTION_KINDS.map((k) => [k, []]));
+  for (const row of r.results || []) (out[row.kind] ||= []).push(row.name);
+  return json(out);
+}
+
+export async function addOption(req, env) {
+  const { kind, name } = await readJson(req);
+  if (!OPTION_KINDS.includes(kind)) throw new HttpError(400, '목록 종류를 확인하세요.');
+  if (!name || !String(name).trim()) throw new HttpError(400, '이름을 입력하세요.');
+  await remember(env, kind, name);
+  return listOptions(req, env);
+}
+
+export async function deleteOption(req, env, url) {
+  const kind = url.searchParams.get('kind');
+  const name = url.searchParams.get('name');
+  await env.DB.prepare('DELETE FROM options WHERE kind = ? AND name = ?').bind(kind, name).run();
+  return listOptions(req, env);
+}
+
+// ── RM ──────────────────────────────────────
+export async function listRms(req, env) {
+  const r = await env.DB.prepare(
+    `SELECT r.*,
+       (SELECT COUNT(*) FROM deals d WHERE d.rm_id = r.id AND d.status = 'active') AS active_count,
+       (SELECT COUNT(*) FROM deals d WHERE d.rm_id = r.id AND d.status = 'dropped') AS dropped_count
+     FROM rms r ORDER BY r.active DESC, r.sort, r.name`,
+  ).all();
+  return json(r.results || []);
+}
+
+export async function createRm(req, env) {
+  const { name, team } = await readJson(req);
+  const n = String(name || '').trim();
+  if (!n) throw new HttpError(400, 'RM 이름을 입력하세요.');
+  const exist = await env.DB.prepare('SELECT * FROM rms WHERE name = ?').bind(n).first();
+  if (exist) {
+    await env.DB.prepare('UPDATE rms SET active = 1, team = COALESCE(?, team) WHERE id = ?').bind(team || null, exist.id).run();
+  } else {
+    await env.DB.prepare('INSERT INTO rms (name, team) VALUES (?, ?)').bind(n, team || null).run();
+  }
+  return listRms(req, env);
+}
+
+export async function updateRm(req, env, url, { id }) {
+  const body = await readJson(req);
+  const sets = [];
+  const vals = [];
+  for (const k of ['name', 'team', 'sort', 'active']) {
+    if (body[k] !== undefined) sets.push(`${k} = ?`), vals.push(body[k]);
+  }
+  if (sets.length) await env.DB.prepare(`UPDATE rms SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
+  return listRms(req, env);
+}
+
+export async function deleteRm(req, env, url, { id }) {
+  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM deals WHERE rm_id = ?').bind(id).first();
+  if (used?.n) await env.DB.prepare('UPDATE rms SET active = 0 WHERE id = ?').bind(id).run();
+  else await env.DB.prepare('DELETE FROM rms WHERE id = ?').bind(id).run();
+  return listRms(req, env);
+}
+
+// ── 딜 ──────────────────────────────────────
+const DEAL_FIELDS = ['rm_id', 'deal_type', 'company', 'title', 'amount', 'stage', 'sales_status', 'pm', 'work_status', 'next_action', 'due_date'];
+const LOGGED = { sales_status: '영업진행현황', work_status: '실무진행현황', stage: '단계', pm: '담당 PM', rm_id: '담당 RM' };
+
+const dealSelect = `SELECT d.*, r.name AS rm_name FROM deals d LEFT JOIN rms r ON r.id = d.rm_id`;
+
+export async function listDeals(req, env, url) {
+  const rm = url.searchParams.get('rm_id');
+  const status = url.searchParams.get('status') || 'active';
+  const where = [];
+  const vals = [];
+  if (rm) where.push('d.rm_id = ?'), vals.push(Number(rm));
+  if (status !== 'all') where.push('d.status = ?'), vals.push(status);
+  const r = await env.DB.prepare(`${dealSelect} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY d.updated_at DESC`).bind(...vals).all();
+  return json(r.results || []);
+}
+
+function pickDeal(body) {
+  const out = {};
+  for (const k of DEAL_FIELDS) {
+    if (body[k] === undefined) continue;
+    let v = body[k];
+    if (typeof v === 'string') v = v.trim();
+    if (v === '') v = null;
+    if (k === 'amount' && v !== null) {
+      v = Number(String(v).replace(/,/g, ''));
+      if (!Number.isFinite(v)) v = null;
+    }
+    if (k === 'rm_id' && v !== null) v = Number(v);
+    out[k] = v;
+  }
+  return out;
+}
+
+async function rememberDealOptions(env, d) {
+  await remember(env, 'deal_type', d.deal_type);
+  await remember(env, 'pm', d.pm);
+  await remember(env, 'stage', d.stage);
+}
+
+export async function createDeal(req, env) {
+  const body = pickDeal(await readJson(req));
+  if (!body.company) throw new HttpError(400, '회사명을 입력하세요.');
+  const by = actor(req);
+  const now = nowIso();
+  const cols = Object.keys(body);
+  const r = await env.DB.prepare(
+    `INSERT INTO deals (${cols.join(', ')}, status, created_at, created_by, updated_at, updated_by)
+     VALUES (${cols.map(() => '?').join(', ')}, 'active', ?, ?, ?, ?)`,
+  )
+    .bind(...cols.map((c) => body[c]), now, by, now, by)
+    .run();
+  const id = r.meta?.last_row_id;
+  await env.DB.prepare('INSERT INTO deal_log (deal_id, at, by, field, value) VALUES (?, ?, ?, ?, ?)').bind(id, now, by, 'created', '신규 등록').run();
+  for (const k of ['sales_status', 'work_status']) {
+    if (body[k]) await env.DB.prepare('INSERT INTO deal_log (deal_id, at, by, field, value) VALUES (?, ?, ?, ?, ?)').bind(id, now, by, k, body[k]).run();
+  }
+  await rememberDealOptions(env, body);
+  return json(await env.DB.prepare(`${dealSelect} WHERE d.id = ?`).bind(id).first(), 201);
+}
+
+export async function updateDeal(req, env, url, { id }) {
+  const before = await env.DB.prepare('SELECT * FROM deals WHERE id = ?').bind(id).first();
+  if (!before) throw new HttpError(404, '딜을 찾을 수 없습니다.');
+  const body = pickDeal(await readJson(req));
+  const by = actor(req);
+  const now = nowIso();
+  const changed = Object.keys(body).filter((k) => String(body[k] ?? '') !== String(before[k] ?? ''));
+  if (changed.length) {
+    await env.DB.prepare(`UPDATE deals SET ${changed.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`)
+      .bind(...changed.map((k) => body[k]), now, by, id)
+      .run();
+    for (const k of changed) {
+      if (!LOGGED[k]) continue;
+      let v = body[k];
+      if (k === 'rm_id' && v) v = (await env.DB.prepare('SELECT name FROM rms WHERE id = ?').bind(v).first())?.name || v;
+      await env.DB.prepare('INSERT INTO deal_log (deal_id, at, by, field, value) VALUES (?, ?, ?, ?, ?)').bind(id, now, by, k, v ?? '(비움)').run();
+    }
+    await rememberDealOptions(env, body);
+  }
+  return json(await env.DB.prepare(`${dealSelect} WHERE d.id = ?`).bind(id).first());
+}
+
+export async function dropDeal(req, env, url, { id }) {
+  const { reason } = await readJson(req);
+  const by = actor(req);
+  const now = nowIso();
+  await env.DB.prepare(`UPDATE deals SET status = 'dropped', drop_reason = ?, dropped_at = ?, updated_at = ?, updated_by = ? WHERE id = ?`)
+    .bind(reason || null, now, now, by, id)
+    .run();
+  await env.DB.prepare('INSERT INTO deal_log (deal_id, at, by, field, value) VALUES (?, ?, ?, ?, ?)').bind(id, now, by, 'drop', reason || '사유 미입력').run();
+  return json(await env.DB.prepare(`${dealSelect} WHERE d.id = ?`).bind(id).first());
+}
+
+export async function restoreDeal(req, env, url, { id }) {
+  const by = actor(req);
+  const now = nowIso();
+  await env.DB.prepare(`UPDATE deals SET status = 'active', updated_at = ?, updated_by = ? WHERE id = ?`).bind(now, by, id).run();
+  await env.DB.prepare('INSERT INTO deal_log (deal_id, at, by, field, value) VALUES (?, ?, ?, ?, ?)').bind(id, now, by, 'restore', '진행 중으로 복원').run();
+  return json(await env.DB.prepare(`${dealSelect} WHERE d.id = ?`).bind(id).first());
+}
+
+export async function deleteDeal(req, env, url, { id }) {
+  await env.DB.batch([env.DB.prepare('DELETE FROM deal_log WHERE deal_id = ?').bind(id), env.DB.prepare('DELETE FROM deals WHERE id = ?').bind(id)]);
+  return json({ ok: true });
+}
+
+export async function dealLog(req, env, url, { id }) {
+  const r = await env.DB.prepare('SELECT * FROM deal_log WHERE deal_id = ? ORDER BY at DESC, id DESC LIMIT 200').bind(id).all();
+  return json(r.results || []);
+}
