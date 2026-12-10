@@ -1,0 +1,28 @@
+{
+  "name": "bnk-ecm-desk",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "BNK투자증권 ECM팀 업무 사이트 (News / 업무 현황 / 발행 현황 / 직접 투자)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:demo": "VITE_DEMO=1 vite build --outDir dist-demo --base ./",
+    "preview": "vite preview",
+    "pages:dev": "wrangler pages dev dist --d1 DB --compatibility-date 2026-11-01",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans-kr": "^5.3.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.19",
+    "vite": "^6.4.6",
+    "wrangler": "^4.0.0"
+  }
+}

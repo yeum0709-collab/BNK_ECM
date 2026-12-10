@@ -1,0 +1,12 @@
+# 로컬 실행용(npm run pages:dev). 실제 키는 Cloudflare 대시보드 > Variables and Secrets 에 넣습니다.
+DART_API_KEY=
+KRX_API_KEY=
+SEIBRO_API_KEY=
+# SITE_PASSWORD=
+# SUBREQUEST_BUDGET=40
+
+# 가짜 서버(python3 tests/mock_server.py)로 시험할 때만
+# DART_BASE=http://127.0.0.1:9911/dart
+# KRX_BASE=http://127.0.0.1:9911/krx
+# SEIBRO_BASE=http://127.0.0.1:9911/seibro
+# KIND_URL=http://127.0.0.1:9911/kind
